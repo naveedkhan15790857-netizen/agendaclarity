@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AgendaClarity — Public Meeting Brief Generator</title>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      max-width: 900px;
+      margin: 0 auto;
+      padding: 24px 16px;
+      background: #f6f8fa;
+      color: #1f2328;
+      line-height: 1.5;
+    }
+    h1 { margin-bottom: 4px; color: #0f172a; }
+    .subtitle { color: #475569; margin-top: 0; margin-bottom: 20px; }
+    textarea {
+      width: 100%;
+      height: 190px;
+      padding: 12px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      font-size: 14px;
+      box-sizing: border-box;
+      font-family: inherit;
+    }
+    .buttons { display: flex; gap: 10px; margin: 12px 0 20px; flex-wrap: wrap; }
+    button {
+      padding: 10px 18px;
+      border: none;
+      border-radius: 6px;
+      font-weight: 600;
+      cursor: pointer;
+      font-size: 14px;
+    }
+    .primary { background: #1d4ed8; color: #fff; }
+    .secondary { background: #e2e8f0; color: #0f172a; }
+    .card {
+      background: #fff;
+      border: 1px solid #e2e8f0;
+      border-radius: 10px;
+      padding: 18px 20px;
+      margin-bottom: 14px;
+      box-shadow: 0 1px 2px rgba(0,0,0,0.04);
+    }
+    .card h2 { margin-top: 0; font-size: 16px; color: #1e293b; border-bottom: 1px solid #f1f5f9; padding-bottom: 6px; }
+    ul { margin: 8px 0 0; padding-left: 20px; }
+    li { margin-bottom: 6px; }
+    .badge {
+      display: inline-block;
+      background: #dbeafe;
+      color: #1e40af;
+      padding: 2px 8px;
+      border-radius: 12px;
+      font-size: 12px;
+      font-weight: 600;
+      margin: 2px 4px 2px 0;
+    }
+    .hidden { display: none; }
+    .note { font-size: 12px; color: #64748b; margin-top: 24px; }
+  </style>
+</head>
+<body>
+  <h1>AgendaClarity</h1>
+  <p class="subtitle">Free, offline-ready public meeting brief builder for local journalists. Paste any agenda or meeting text below—nothing leaves your browser.</p>
+
+  <textarea id="input" placeholder="Paste city council agenda, school board packet text, or public hearing notice here..."></textarea>
+
+  <div class="buttons">
+    <button class="primary" onclick="analyze()">Analyze Agenda</button>
+    <button class="secondary" onclick="loadSample()">Load Sample City Agenda</button>
+    <button class="secondary" onclick="copyBrief()">Copy Plain-Language Brief</button>
+  </div>
+
+  <div id="output" class="hidden">
+    <div class="card">
+      <h2>1. Key Dollar Amounts Found</h2>
+      <div id="moneyOut"></div>
+    </div>
+
+    <div class="card">
+      <h2>2. Votes, Ordinances & Action Items</h2>
+      <ul id="actionsOut"></ul>
+    </div>
+
+    <div class="card">
+      <h2>3. Suggested Questions to Ask at the Meeting</h2>
+      <ul id="questionsOut"></ul>
+    </div>
+  </div>
+
+  <p class="note">Built as a zero-cost, open-source prototype (runs 100% locally in your browser via GitHub Pages).</p>
+
+  <script>
+    const actionKeywords = /(vote|resolution|ordinance|zoning|amendment|contract|public hearing|approve|adopt|tax|fee|lease|budget)/i;
+
+    function loadSample() {
+      document.getElementById('input').value =
+`CITY COUNCIL REGULAR MEETING AGENDA - January 14, 2027
+Item 4.1: Public Hearing on Ordinance No. 2027-03 amending residential zoning along Oak Street to permit 4-story mixed-use housing.
+Item 4.2: Vote to approve a 3-year road resurfacing contract with Midwest Paving LLC in the amount of $1,450,000 funded by the local infrastructure reserve.
+Item 5.1: Resolution proposing a $12.50 monthly water utility fee increase effective March 1, 2027 to cover treatment plant upgrades estimated at $4.2 million.
+Item 6.0: Second reading of budget amendment reallocating $275,000 to emergency shelter operations.`;
+    }
+
+    function analyze() {
+      const text = document.getElementById('input').value.trim();
+      if (!text) return alert('Paste some meeting text or click "Load Sample City Agenda" first.');
+
+      // Extract dollar amounts
+      const moneyMatches = [...new Set(text.match(/\$[0-9,]+(?:\.[0-9]{1,2})?(?:\s?(?:million|billion|k))?/gi) || [])];
+      const moneyOut = document.getElementById('moneyOut');
+      moneyOut.innerHTML = moneyMatches.length
+        ? moneyMatches.map(m => `<span class="badge">${m}</span>`).join('')
+        : '<span>No specific dollar amounts detected.</span>';
+
+      // Extract action lines
+      const lines = text.split(/\n+/).map(l => l.trim()).filter(Boolean);
+      const actions = lines.filter(l => actionKeywords.test(l));
+      const actionsOut = document.getElementById('actionsOut');
+      actionsOut.innerHTML = actions.length
+        ? actions.map(a => `<li>${a}</li>`).join('')
+        : '<li>No explicit vote/ordinance keywords found—try pasting a full item list.</li>';
+
+      // Generate journalist questions
+      const questions = [];
+      if (moneyMatches.length) {
+        questions.push(`Where is the funding coming from for the largest cited figure (${moneyMatches[0]}), and does it raise taxes or fees for residents?`);
+      }
+      if (/zoning|housing|public hearing/i.test(text)) {
+        questions.push('Which specific neighborhoods or addresses are affected by the proposed zoning/land-use change, and when can residents submit public comment?');
+      }
+      if (/contract|bid|llc|vendor/i.test(text)) {
+        questions.push('Were multiple competitive bids submitted for this contract, and how will the city track whether the work stays on budget?');
+      }
+      if (questions.length < 3) {
+        questions.push('What is the implementation timeline if this item passes, and how will the public be notified?');
+      }
+
+      document.getElementById('questionsOut').innerHTML = questions.map(q => `<li>${q}</li>`).join('');
+      document.getElementById('output').classList.remove('hidden');
+    }
+
+    function copyBrief() {
+      const out = document.getElementById('output');
+      if (out.classList.contains('hidden')) return alert('Run Analyze Agenda first.');
+      const text = out.innerText;
+      navigator.clipboard.writeText(text).then(() => alert('Brief copied to clipboard!'));
+    }
+  </script>
+</body>
+</html>
