@@ -4,6 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AgendaClarity — Public Meeting Brief Generator</title>
+  <!-- Free client-side PDF & Image OCR libraries -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
   <style>
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -16,6 +19,22 @@
     }
     h1 { margin-bottom: 4px; color: #0f172a; }
     .subtitle { color: #475569; margin-top: 0; margin-bottom: 20px; }
+    .upload-box {
+      background: #ffffff;
+      border: 2px dashed #94a3b8;
+      border-radius: 10px;
+      padding: 20px;
+      text-align: center;
+      margin-bottom: 14px;
+    }
+    .upload-box input[type="file"] { margin-top: 8px; }
+    #status {
+      font-size: 13px;
+      color: #1d4ed8;
+      font-weight: 600;
+      margin-top: 8px;
+      min-height: 20px;
+    }
     textarea {
       width: 100%;
       height: 190px;
@@ -64,9 +83,15 @@
 </head>
 <body>
   <h1>AgendaClarity</h1>
-  <p class="subtitle">Free, offline-ready public meeting brief builder for local journalists. Paste any agenda or meeting text below—nothing leaves your browser.</p>
+  <p class="subtitle">Free, privacy-first public meeting brief builder for local journalists. Upload a <strong>PDF</strong> or <strong>Image (JPG/PNG)</strong>, or paste text—everything runs 100% in your browser.</p>
 
-  <textarea id="input" placeholder="Paste city council agenda, school board packet text, or public hearing notice here..."></textarea>
+  <div class="upload-box">
+    <strong>Upload Agenda PDF or Photo/Screenshot</strong><br/>
+    <input type="file" id="fileInput" accept=".pdf,image/*" onchange="handleFile(event)" />
+    <div id="status"></div>
+  </div>
+
+  <textarea id="input" placeholder="Extracted text will appear here, or paste city council agenda text directly..."></textarea>
 
   <div class="buttons">
     <button class="primary" onclick="analyze()">Analyze Agenda</button>
@@ -91,12 +116,75 @@
     </div>
   </div>
 
-  <p class="note">Built as a zero-cost, open-source prototype (runs 100% locally in your browser via GitHub Pages).</p>
+  <p class="note">Built as a zero-cost, open-source prototype using PDF.js + Tesseract.js. Files never leave your device.</p>
 
   <script>
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
     const actionKeywords = /(vote|resolution|ordinance|zoning|amendment|contract|public hearing|approve|adopt|tax|fee|lease|budget)/i;
 
+    async function handleFile(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+      const status = document.getElementById('status');
+      const input = document.getElementById('input');
+
+      if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
+        status.textContent = 'Reading PDF in your browser...';
+        try {
+          const buffer = await file.arrayBuffer();
+          const pdf = await pdfjsLib.getDocument({ data: buffer }).promise;
+          let fullText = '';
+          for (let i = 1; i <= pdf.numPages; i++) {
+            status.textContent = `Extracting text from PDF page ${i} of ${pdf.numPages}...`;
+            const page = await pdf.getPage(i);
+            const content = await page.getTextContent();
+            const pageText = content.items.map(item => item.str + (item.hasEOL ? '\n' : ' ')).join('');
+            fullText += pageText + '\n';
+          }
+
+          if (fullText.trim().length > 20) {
+            input.value = fullText.trim();
+            status.textContent = `Done! Extracted text from ${pdf.numPages} PDF page(s). Running analysis...`;
+            analyze();
+          } else {
+            status.textContent = 'This PDF looks scanned (no selectable text). Running OCR on page 1...';
+            const page = await pdf.getPage(1);
+            const viewport = page.getViewport({ scale: 2.0 });
+            const canvas = document.createElement('canvas');
+            canvas.width = viewport.width;
+            canvas.height = viewport.height;
+            await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+            const { data: { text } } = await Tesseract.recognize(canvas, 'eng');
+            input.value = text.trim();
+            status.textContent = 'OCR complete on scanned PDF page 1! Running analysis...';
+            analyze();
+          }
+        } catch (err) {
+          status.textContent = 'Error reading PDF: ' + err.message;
+        }
+      } else if (file.type.startsWith('image/')) {
+        status.textContent = 'Scanning image for text (OCR)... This may take a few seconds.';
+        try {
+          const { data: { text } } = await Tesseract.recognize(file, 'eng', {
+            logger: m => {
+              if (m.status === 'recognizing text') {
+                status.textContent = `Scanning image: ${Math.round(m.progress * 100)}%`;
+              }
+            }
+          });
+          input.value = text.trim();
+          status.textContent = 'Image text extracted! Running analysis...';
+          analyze();
+        } catch (err) {
+          status.textContent = 'Error scanning image: ' + err.message;
+        }
+      } else {
+        status.textContent = 'Please upload a PDF or image file (JPG, PNG, WEBP).';
+      }
+    }
+
     function loadSample() {
+      document.getElementById('status').textContent = '';
       document.getElementById('input').value =
 `CITY COUNCIL REGULAR MEETING AGENDA - January 14, 2027
 Item 4.1: Public Hearing on Ordinance No. 2027-03 amending residential zoning along Oak Street to permit 4-story mixed-use housing.
@@ -107,24 +195,19 @@ Item 6.0: Second reading of budget amendment reallocating $275,000 to emergency 
 
     function analyze() {
       const text = document.getElementById('input').value.trim();
-      if (!text) return alert('Paste some meeting text or click "Load Sample City Agenda" first.');
+      if (!text) return alert('Upload a PDF/image, paste text, or click "Load Sample City Agenda" first.');
 
-      // Extract dollar amounts
       const moneyMatches = [...new Set(text.match(/\$[0-9,]+(?:\.[0-9]{1,2})?(?:\s?(?:million|billion|k))?/gi) || [])];
-      const moneyOut = document.getElementById('moneyOut');
-      moneyOut.innerHTML = moneyMatches.length
+      document.getElementById('moneyOut').innerHTML = moneyMatches.length
         ? moneyMatches.map(m => `<span class="badge">${m}</span>`).join('')
         : '<span>No specific dollar amounts detected.</span>';
 
-      // Extract action lines
       const lines = text.split(/\n+/).map(l => l.trim()).filter(Boolean);
       const actions = lines.filter(l => actionKeywords.test(l));
-      const actionsOut = document.getElementById('actionsOut');
-      actionsOut.innerHTML = actions.length
+      document.getElementById('actionsOut').innerHTML = actions.length
         ? actions.map(a => `<li>${a}</li>`).join('')
         : '<li>No explicit vote/ordinance keywords found—try pasting a full item list.</li>';
 
-      // Generate journalist questions
       const questions = [];
       if (moneyMatches.length) {
         questions.push(`Where is the funding coming from for the largest cited figure (${moneyMatches[0]}), and does it raise taxes or fees for residents?`);
@@ -146,8 +229,7 @@ Item 6.0: Second reading of budget amendment reallocating $275,000 to emergency 
     function copyBrief() {
       const out = document.getElementById('output');
       if (out.classList.contains('hidden')) return alert('Run Analyze Agenda first.');
-      const text = out.innerText;
-      navigator.clipboard.writeText(text).then(() => alert('Brief copied to clipboard!'));
+      navigator.clipboard.writeText(out.innerText).then(() => alert('Brief copied to clipboard!'));
     }
   </script>
 </body>
